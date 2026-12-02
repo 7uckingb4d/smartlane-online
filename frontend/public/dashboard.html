@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard | Vision Vanguard</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div id="root"></div>
+
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"></script>
+  <script src="/session.js"></script>
+  <script src="/detection-events.js"></script>
+  <script src="/report-stats.js"></script>
+  <script src="/clock.js"></script>
+
+  <script type="text/babel">
+
+    // Vehicles, 2W:4W split, hourly chart, peak and emergency activations come from
+    // /api/v1/reports/summary (today, PHT). Wait stat cards remain samples.
+
+    const { useEffect, useState } = React;
+
+
+    function LogoMark() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 20V4M3 8l4-4 4 4" />
+          <path d="M17 4v16M13 16l4 4 4-4" />
+        </svg>
+      );
+    }
+
+    function DashboardIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="9" rx="1" />
+          <rect x="14" y="3" width="7" height="5" rx="1" />
+          <rect x="14" y="12" width="7" height="9" rx="1" />
+          <rect x="3" y="16" width="7" height="5" rx="1" />
+        </svg>
+      );
+    }
+
+    function LiveIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="2" />
+          <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
+          <path d="M7.76 16.24a6 6 0 0 1 0-8.48" />
+          <path d="M16.24 7.76a6 6 0 0 1 0 8.48" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      );
+    }
+
+    function ReportsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18" />
+          <path d="M18 17V9" />
+          <path d="M13 17V5" />
+          <path d="M8 17v-3" />
+        </svg>
+      );
+    }
+
+    function UsersIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    }
+
+    function SettingsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 4h-7" />
+          <path d="M10 4H3" />
+          <path d="M21 12h-9" />
+          <path d="M8 12H3" />
+          <path d="M21 20h-5" />
+          <path d="M12 20H3" />
+          <path d="M14 2v4" />
+          <path d="M8 10v4" />
+          <path d="M16 18v4" />
+        </svg>
+      );
+    }
+
+    function CalendarIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4" />
+          <path d="M8 2v4" />
+          <path d="M3 10h18" />
+        </svg>
+      );
+    }
+
+    function BellIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+      );
+    }
+
+    function LogoutIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <path d="m16 17 5-5-5-5" />
+          <path d="M21 12H9" />
+        </svg>
+      );
+    }
+
+    function BarsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 20v-6" />
+          <path d="M12 20V4" />
+          <path d="M18 20v-10" />
+        </svg>
+      );
+    }
+
+    function ArrowIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 12h14" />
+          <path d="m12 5 7 7-7 7" />
+        </svg>
+      );
+    }
+
+    const NAV_ITEMS = [
+      { label: 'Dashboard', href: '/dashboard', icon: <DashboardIcon />, active: true },
+      { label: 'Live control', href: '/live', icon: <LiveIcon />, active: false },
+      { label: 'Reports', href: '/reports', icon: <ReportsIcon />, active: false },
+      { label: 'Users', href: '/users', icon: <UsersIcon />, active: false },
+      { label: 'Settings', href: '/settings', icon: <SettingsIcon />, active: false },
+    ];
+
+
+    function Sidebar() {
+      const [currentUser, setCurrentUser] = useState(null);
+      const [profileError, setProfileError] = useState(false);
+
+      useEffect(() => {
+        let isMounted = true;
+        window.smartLaneSession.getCurrentUser()
+          .then((user) => {
+            if (isMounted && user) setCurrentUser(user);
+          })
+          .catch((error) => {
+            console.error(error);
+            if (isMounted) setProfileError(true);
+          });
+        return () => { isMounted = false; };
+      }, []);
+
+      return (
+        <aside className="sidebar">
+          <header className="brand brand--sidebar">
+            <span className="brand__mark"><LogoMark /></span>
+            <span className="brand__name">
+              <span>Vision</span>
+              <span>Vanguard</span>
+            </span>
+          </header>
+
+          <p className="sidebar__label">Operations workspace</p>
+
+          <nav className="nav">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.label}
+                className={`nav__item${item.active ? ' is-active' : ''}`}
+                href={item.href}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </a>
+            ))}
+          </nav>
+
+
+          <footer className="sidebar__footer">
+            <div className="user">
+              <span className="user__avatar">
+                {currentUser ? window.smartLaneSession.getInitials(currentUser) : ''}
+              </span>
+              <span className="user__info">
+                <span className="user__name">
+                  {currentUser ? currentUser.full_name : profileError ? 'Profile unavailable' : 'Loading profile...'}
+                </span>
+                <span className="user__role">
+                  {currentUser ? window.smartLaneSession.formatRole(currentUser.role) : ''}
+                </span>
+              </span>
+            </div>
+          
+            <button type="button" className="logout" onClick={window.smartLaneSession.logout}>
+              <LogoutIcon />
+              Logout
+            </button>
+          </footer>
+        </aside>
+      );
+    }
+
+
+    function Topbar() {
+      const [currentTime, setCurrentTime] = useState(
+        () => window.smartLaneClock.format(new Date()),
+      );
+
+      useEffect(() => {
+        const timer = window.setInterval(
+          () => setCurrentTime(window.smartLaneClock.format(new Date())),
+          1000,
+        );
+        return () => window.clearInterval(timer);
+      }, []);
+
+      return (
+        <header className="topbar">
+          <h1 className="topbar__title">Dashboard</h1>
+
+          <div className="topbar__actions">
+
+            <button type="button" className="date-button">
+              <CalendarIcon />
+              Today
+            </button>
+
+            <p className="topbar__time">{currentTime}</p>
+
+            <p className="badge badge--online">
+              <span className="badge__dot" />
+              System online
+            </p>
+
+            <span className="topbar__bell"><BellIcon /></span>
+          </div>
+        </header>
+      );
+    }
+
+
+    function StatCards({ summary }) {
+      const stats = window.smartLaneReportStats.buildStats(
+        summary,
+        'Vehicles today',
+        'Today (PHT) · Both ends',
+      );
+      return (
+        <section className="stats">
+          {stats.map((stat) => (
+            <article key={stat.label} className={`stat-card stat-card--${stat.tone}`}>
+              <p className="stat-card__label">{stat.label}</p>
+              <p className="stat-card__value">{stat.value}</p>
+              <p className="stat-card__note">{stat.note}</p>
+            </article>
+          ))}
+        </section>
+      );
+    }
+
+
+    function TrafficChart({ summary, error }) {
+      const { hourly, axis, axisMax } = window.smartLaneReportStats.buildChart(summary);
+      return (
+        <section className="panel">
+          <div className="panel__header">
+            <div>
+
+              <h2 className="panel__title">Traffic volume by hour</h2>
+              <p className="panel__subtitle">Both ends · {summary ? summary.total_vehicles : 0} vehicles classified</p>
+            </div>
+
+            <span className="badge badge--soft">
+              <span className="badge__dot" />
+              Today
+            </span>
+          </div>
+
+          <div className="chart">
+            <div className="chart__legend">
+              <span className="chart__legend-title">Vehicles (count)</span>
+              <span className="chart__legend-item chart__legend-item--2w">2W</span>
+              <span className="chart__legend-item chart__legend-item--4w">4W</span>
+            </div>
+
+            <div className="chart__scroll">
+              <div className="chart__body">
+                <div className="chart__axis">
+                  {axis.map((value) => (
+                    <span key={value}>{value}</span>
+                  ))}
+                </div>
+
+                <div className="chart__plot">
+                  <div className="chart__grid" aria-hidden="true">
+                    {axis.map((value) => (
+                      <span key={value} className="chart__gridline" />
+                    ))}
+                  </div>
+
+                  <div className="chart__bars">
+                    {hourly.map((item) => (
+                      <div key={item.hour} className="chart__col">
+                        <div className="chart__stack">
+                          <span
+                            className="chart__bar chart__bar--4w"
+                            style={{ height: `${(item.fourW / axisMax) * 100}%` }}
+                            title={`${item.hour} · 4W: ${item.fourW}`}
+                          />
+                          <span
+                            className="chart__bar chart__bar--2w"
+                            style={{ height: `${(item.twoW / axisMax) * 100}%` }}
+                            title={`${item.hour} · 2W: ${item.twoW}`}
+                          />
+                        </div>
+                        <span className="chart__hour">{item.hour}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+
+            {error && <p className="chart__footnote" role="alert">{error}</p>}
+            {!error && summary && hourly.length === 0 && (
+              <p className="chart__footnote">No vehicles detected today yet.</p>
+            )}
+            {!error && (!summary || hourly.length > 0) && (
+              <p className="chart__footnote">Hour of day · PHT · today</p>
+            )}
+          </div>
+
+          <p className="peak">
+            <BarsIcon />
+            {window.smartLaneReportStats.describePeak(summary)}
+          </p>
+        </section>
+      );
+    }
+
+
+    function RecentEvents() {
+      const { detections, loading, error } = (
+        window.smartLaneDetectionEvents.useRecentDetections()
+      );
+
+      return (
+        <section className="panel">
+          <div className="panel__header panel__header--center">
+            <h2 className="panel__title">Recent unique detections</h2>
+
+            <a className="text-link text-link--small" href="/reports">
+              View recent detections
+              <ArrowIcon />
+            </a>
+          </div>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Time (PHT)</th>
+                  <th>Camera / end(s)</th>
+                  <th>Vehicle</th>
+                  <th>Confidence</th>
+                  <th>Re-ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detections.map((detection) => (
+                  <tr key={detection.identity_id}>
+                    <td>{window.smartLaneDetectionEvents.formatTime(detection.detected_at)}</td>
+                    <td>{detection.locations.join(' · ')}</td>
+                    <td>
+                      {detection.class_code} · {detection.class_label}
+                      {detection.yolo_class_name
+                        ? ` · ${detection.yolo_class_name}`
+                        : ''}
+                    </td>
+                    <td>{(detection.confidence * 100).toFixed(1)}%</td>
+                    <td>
+                      <span className={`badge ${detection.reid_matched ? 'badge--go' : 'badge--soft'}`}>
+                        {detection.reid_matched ? 'Linked' : 'Not linked'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {loading && detections.length === 0 && (
+                  <tr><td colSpan="5">Loading recent detections…</td></tr>
+                )}
+                {!loading && error && detections.length === 0 && (
+                  <tr><td colSpan="5" role="alert">{error}</td></tr>
+                )}
+                {!loading && !error && detections.length === 0 && (
+                  <tr><td colSpan="5">No vehicle detections recorded yet.</td></tr>
+                )}
+                {error && detections.length > 0 && (
+                  <tr><td colSpan="5" role="status">Refresh failed: {error}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      );
+    }
+
+
+    function App() {
+      const { summary, error } = window.smartLaneReportStats.useSummary(null, 30000);
+      return (
+        <div className="page page--dashboard">
+          <Sidebar />
+          <main className="main">
+            <Topbar />
+            <div className="content">
+              <StatCards summary={summary} />
+              <TrafficChart summary={summary} error={error} />
+              <RecentEvents />
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

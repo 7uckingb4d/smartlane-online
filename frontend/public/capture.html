@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Camera capture | Vision Vanguard</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .capture-page {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 32px 20px;
+    }
+    .capture-page video {
+      width: 100%;
+      max-width: 480px;
+      background: #000;
+      border-radius: 8px;
+      margin: 12px 0;
+    }
+    .capture-page select,
+    .capture-page button {
+      font-size: 1rem;
+      padding: 8px 14px;
+      margin-right: 8px;
+      margin-bottom: 12px;
+    }
+    #status-line {
+      font-weight: 600;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="capture-page">
+    <h1>SmartLane camera capture</h1>
+    <p>
+      Open this page on the device that has your camera — laptop webcam,
+      plugged-in USB webcam, or a phone's camera. Nothing needs to be
+      installed. Keep this tab open while testing; closing it stops sending
+      frames for this road end.
+    </p>
+
+    <label>
+      Road end this camera represents
+      <br />
+      <select id="end-select">
+        <option value="">Choose North or South…</option>
+        <option value="north">North</option>
+        <option value="south">South</option>
+      </select>
+    </label>
+
+    <div>
+      <video id="preview" autoplay playsinline muted></video>
+      <canvas id="canvas" style="display:none;"></canvas>
+    </div>
+
+    <div>
+      <button id="start-button" type="button">Start sending camera</button>
+      <button id="stop-button" type="button" disabled>Stop</button>
+    </div>
+
+    <p id="status-line">Idle. Sign in first if you were redirected here.</p>
+  </div>
+
+  <script src="/session.js"></script>
+  <script>
+    (async () => {
+      const user = await window.smartLaneSession.getCurrentUser().catch(() => null);
+      if (!user) return; // getCurrentUser already redirected to /login
+
+      const endSelect = document.getElementById('end-select');
+      const startButton = document.getElementById('start-button');
+      const stopButton = document.getElementById('stop-button');
+      const statusLine = document.getElementById('status-line');
+      const video = document.getElementById('preview');
+      const canvas = document.getElementById('canvas');
+
+      // One frame roughly every 600ms. Faster does not help: the backend
+      // detector runs well under that rate on CPU, and this keeps uploads
+      // modest on mobile data.
+      const SEND_INTERVAL_MS = 600;
+
+      let stream = null;
+      let sending = false;
+      let timer = null;
+
+      async function sendFrame() {
+        if (!sending) return;
+        try {
+          const context = canvas.getContext('2d');
+          canvas.width = video.videoWidth || 640;
+          canvas.height = video.videoHeight || 480;
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+          const blob = await new Promise((resolve) => {
+            canvas.toBlob(resolve, 'image/jpeg', 0.7);
+          });
+          if (!blob) throw new Error('Could not capture a frame from the camera.');
+
+          const form = new FormData();
+          form.append('frame', blob, 'frame.jpg');
+
+          const response = await window.smartLaneSession.authenticatedFetch(
+            `/api/v1/capture/frame?end=${encodeURIComponent(endSelect.value)}`,
+            { method: 'POST', body: form },
+          );
+          const body = await response.json();
+          if (!response.ok) {
+            throw new Error(body.detail || `Upload failed (HTTP ${response.status}).`);
+          }
+          statusLine.textContent = body.error
+            ? `Backend reported: ${body.error}`
+            : `Sending · ${body.detections} vehicle(s) detected on ${body.end}.`;
+        } catch (error) {
+          console.error(error);
+          statusLine.textContent = `Error: ${error.message}`;
+        } finally {
+          if (sending) timer = window.setTimeout(sendFrame, SEND_INTERVAL_MS);
+        }
+      }
+
+      startButton.addEventListener('click', async () => {
+        if (!endSelect.value) {
+          statusLine.textContent = 'Choose North or South first.';
+          return;
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        } catch (error) {
+          statusLine.textContent = `Camera permission failed: ${error.message}`;
+          return;
+        }
+        video.srcObject = stream;
+        sending = true;
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        endSelect.disabled = true;
+        statusLine.textContent = 'Starting…';
+        sendFrame();
+      });
+
+      stopButton.addEventListener('click', () => {
+        sending = false;
+        if (timer !== null) window.clearTimeout(timer);
+        if (stream) stream.getTracks().forEach((track) => track.stop());
+        video.srcObject = null;
+        startButton.disabled = false;
+        stopButton.disabled = true;
+        endSelect.disabled = false;
+        statusLine.textContent = 'Stopped.';
+      });
+    })();
+  </script>
+</body>
+</html>

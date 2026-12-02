@@ -1,0 +1,1426 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live control | Vision Vanguard</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div id="root"></div>
+
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"></script>
+  <script src="/session.js"></script>
+  <script src="/detection-events.js"></script>
+  <script src="/clock.js"></script>
+
+  <script type="text/babel">
+
+    // Emergency clear status is driven by the backend control state.
+    const EMERGENCY = {
+      title: 'No emergency priority active',
+      text: 'Emergency clearance is inactive.',
+    };
+
+    // The tabs are local selectors; only command buttons change backend state.
+    const MODES = ['Manual', 'Automatic'];
+    const VISION_WORKER_URL = 'http://127.0.0.1:8001';
+
+    const LAMPS = ['red', 'yellow', 'green'];
+
+    const { useEffect, useLayoutEffect, useRef, useState } = React;
+
+    function calculateLetterboxedRect(containerRect, sourceResolution) {
+      if (!containerRect) return null;
+      const sourceRatio = sourceResolution?.width && sourceResolution?.height
+        ? sourceResolution.width / sourceResolution.height
+        : 16 / 9;
+      const frameRatio = containerRect.width / containerRect.height;
+      let width = containerRect.width;
+      let height = containerRect.height;
+      let left = 0;
+      let top = 0;
+      if (sourceRatio > frameRatio) {
+        height = containerRect.width / sourceRatio;
+        top = (containerRect.height - height) / 2;
+      } else {
+        width = containerRect.height * sourceRatio;
+        left = (containerRect.width - width) / 2;
+      }
+      return { left, top, width, height };
+    }
+
+    function LiveCameraPreview({
+      slot,
+      isAdmin,
+      inferenceStatus,
+      inferenceError,
+    }) {
+      const previewRef = useRef(null);
+      const [contentRect, setContentRect] = useState(null);
+      const [intrinsicResolution, setIntrinsicResolution] = useState(null);
+      const inferenceResult = inferenceStatus?.camera_results?.[String(slot.camera_id)];
+      const sourceResolution = intrinsicResolution
+        || slot.preview_resolution
+        || slot.source_resolution;
+
+      useLayoutEffect(() => {
+        if (!previewRef.current) return undefined;
+        function updateContentRect() {
+          const rect = previewRef.current.getBoundingClientRect();
+          setContentRect(calculateLetterboxedRect(rect, sourceResolution));
+        }
+        updateContentRect();
+        const observer = new ResizeObserver(updateContentRect);
+        observer.observe(previewRef.current);
+        return () => observer.disconnect();
+      }, [slot.camera_id, sourceResolution?.width, sourceResolution?.height]);
+
+      function handleStreamLoad(event) {
+        const image = event.currentTarget;
+        if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+          setIntrinsicResolution({
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          });
+        }
+      }
+
+      const overlayError = inferenceError
+        || (inferenceResult?.status === 'error' ? inferenceResult.error : '');
+      const inferenceFps = inferenceResult?.actual_inference_fps
+        || inferenceStatus?.actual_inference_fps;
+      const fpsLabel = Number.isFinite(inferenceFps)
+        ? `${inferenceFps.toFixed(1)} FPS`
+        : 'FPS unavailable';
+      const inferenceMessage = overlayError
+        ? `Inference error: ${overlayError}`
+        : inferenceResult?.status === 'ok'
+          ? `${inferenceResult.detections.length} vehicle${inferenceResult.detections.length === 1 ? '' : 's'} detected · ${fpsLabel}`
+          : inferenceResult
+            ? `Waiting for inference frame · ${fpsLabel}`
+            : inferenceStatus
+              ? 'No inference result for this camera'
+              : 'Connecting to inference status';
+
+      return (
+        <div ref={previewRef} className="camera__view camera__view--wide">
+          {slot.camera_id !== null && slot.status === 'ONLINE'
+            ? (
+              <img
+                className="camera__stream"
+                src={`${VISION_WORKER_URL}/camera/${slot.camera_id}/stream`}
+                alt={`Live feed for ${slot.camera_name}`}
+                onLoad={handleStreamLoad}
+              />
+            )
+            : (
+              <div className="camera__empty">
+                {slot.camera_id !== null ? 'Camera feed unavailable' : 'No camera assigned'}
+              </div>
+            )}
+          {isAdmin && slot.camera_id !== null && slot.status === 'ONLINE'
+            && slot.detection_resolution && contentRect && (
+            <span
+              className="zone-box zone-box--detection"
+              style={slot.preprocessing_mode === 'crop' && slot.roi
+                ? {
+                  left: contentRect.left + slot.roi.x * contentRect.width,
+                  top: contentRect.top + slot.roi.y * contentRect.height,
+                  width: slot.roi.width * contentRect.width,
+                  height: slot.roi.height * contentRect.height,
+                }
+                : contentRect}
+            >
+              <span className="zone-box__label">
+                Detection input · {slot.detection_resolution.width} × {slot.detection_resolution.height} · {slot.preprocessing_mode}
+              </span>
+            </span>
+          )}
+          {isAdmin && slot.camera_id !== null && (
+            <span className="camera__tag">Source {slot.source}</span>
+          )}
+          {inferenceResult?.detections.map((detection) => {
+            const bbox = detection.preview_bbox;
+            if (!bbox || !contentRect) return null;
+            const left = contentRect.left + bbox.x1 * contentRect.width;
+            const top = contentRect.top + bbox.y1 * contentRect.height;
+            const width = (bbox.x2 - bbox.x1) * contentRect.width;
+            const height = (bbox.y2 - bbox.y1) * contentRect.height;
+            return (
+              <span
+                key={detection.track_id}
+                className="detection-box"
+                style={{ left, top, width, height }}
+              >
+                <span className="detection-box__label">
+                  {detection.vehicle_class} · {detection.class_name} · #{detection.track_id} · {(detection.confidence * 100).toFixed(0)}%
+                </span>
+              </span>
+            );
+          })}
+          {slot.camera_id !== null && slot.status === 'ONLINE' && (
+            <span
+              className={`camera__inference-status${overlayError ? ' camera__inference-status--error' : ''}`}
+              role={overlayError ? 'alert' : 'status'}
+              title={inferenceMessage}
+            >
+              {inferenceMessage}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    function LogoMark() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 20V4M3 8l4-4 4 4" />
+          <path d="M17 4v16M13 16l4 4 4-4" />
+        </svg>
+      );
+    }
+
+    function DashboardIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="9" rx="1" />
+          <rect x="14" y="3" width="7" height="5" rx="1" />
+          <rect x="14" y="12" width="7" height="9" rx="1" />
+          <rect x="3" y="16" width="7" height="5" rx="1" />
+        </svg>
+      );
+    }
+
+    function LiveIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="2" />
+          <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
+          <path d="M7.76 16.24a6 6 0 0 1 0-8.48" />
+          <path d="M16.24 7.76a6 6 0 0 1 0 8.48" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      );
+    }
+
+    function ReportsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18" />
+          <path d="M18 17V9" />
+          <path d="M13 17V5" />
+          <path d="M8 17v-3" />
+        </svg>
+      );
+    }
+
+    function UsersIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    }
+
+    function SettingsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 4h-7" />
+          <path d="M10 4H3" />
+          <path d="M21 12h-9" />
+          <path d="M8 12H3" />
+          <path d="M21 20h-5" />
+          <path d="M12 20H3" />
+          <path d="M14 2v4" />
+          <path d="M8 10v4" />
+          <path d="M16 18v4" />
+        </svg>
+      );
+    }
+
+    function CalendarIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4" />
+          <path d="M8 2v4" />
+          <path d="M3 10h18" />
+        </svg>
+      );
+    }
+
+    function BellIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+      );
+    }
+
+    function LogoutIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <path d="m16 17 5-5-5-5" />
+          <path d="M21 12H9" />
+        </svg>
+      );
+    }
+
+    function ArrowIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 12h14" />
+          <path d="m12 5 7 7-7 7" />
+        </svg>
+      );
+    }
+
+    function ShieldCheckIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      );
+    }
+
+    function RefreshIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+          <path d="M21 3v5h-5" />
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+          <path d="M8 16H3v5" />
+        </svg>
+      );
+    }
+
+    function ArrowDownIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 5v14" />
+          <path d="m19 12-7 7-7-7" />
+        </svg>
+      );
+    }
+
+    function ArrowUpIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m5 12 7-7 7 7" />
+          <path d="M12 19V5" />
+        </svg>
+      );
+    }
+
+    function StopIcon() {
+      return (
+        <svg className="icon-danger" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+        </svg>
+      );
+    }
+
+    function SirenIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 18v-6a5 5 0 1 1 10 0v6" />
+          <path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z" />
+          <path d="M21 12h1" />
+          <path d="M18.5 4.5 18 5" />
+          <path d="M2 12h1" />
+          <path d="M12 2v1" />
+          <path d="m4.929 4.929.707.707" />
+          <path d="M12 12v6" />
+        </svg>
+      );
+    }
+
+    const NAV_ITEMS = [
+      { label: 'Dashboard', href: '/dashboard', icon: <DashboardIcon />, active: false },
+      { label: 'Live control', href: '/live', icon: <LiveIcon />, active: true },
+      { label: 'Reports', href: '/reports', icon: <ReportsIcon />, active: false },
+      { label: 'Users', href: '/users', icon: <UsersIcon />, active: false },
+      { label: 'Settings', href: '/settings', icon: <SettingsIcon />, active: false },
+    ];
+
+
+    function Sidebar({ onUserLoaded }) {
+      const [currentUser, setCurrentUser] = useState(null);
+      const [profileError, setProfileError] = useState(false);
+
+      useEffect(() => {
+        let isMounted = true;
+        window.smartLaneSession.getCurrentUser()
+          .then((user) => {
+            if (isMounted && user) {
+              setCurrentUser(user);
+              onUserLoaded(user);
+            }
+          })
+          .catch((error) => {
+            console.error(error);
+            if (isMounted) setProfileError(true);
+          });
+        return () => { isMounted = false; };
+      }, []);
+
+      return (
+        <aside className="sidebar">
+          <header className="brand brand--sidebar">
+            <span className="brand__mark"><LogoMark /></span>
+            <span className="brand__name">
+              <span>Vision</span>
+              <span>Vanguard</span>
+            </span>
+          </header>
+
+          <p className="sidebar__label">Operations workspace</p>
+
+          <nav className="nav">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.label}
+                className={`nav__item${item.active ? ' is-active' : ''}`}
+                href={item.href}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </a>
+            ))}
+          </nav>
+
+
+          <footer className="sidebar__footer">
+            <div className="user">
+              <span className="user__avatar">
+                {currentUser ? window.smartLaneSession.getInitials(currentUser) : ''}
+              </span>
+              <span className="user__info">
+                <span className="user__name">
+                  {currentUser ? currentUser.full_name : profileError ? 'Profile unavailable' : 'Loading profile...'}
+                </span>
+                <span className="user__role">
+                  {currentUser ? window.smartLaneSession.formatRole(currentUser.role) : ''}
+                </span>
+              </span>
+            </div>
+          
+            <button type="button" className="logout" onClick={window.smartLaneSession.logout}>
+              <LogoutIcon />
+              Logout
+            </button>
+          </footer>
+        </aside>
+      );
+    }
+
+
+    function Topbar() {
+      const [currentTime, setCurrentTime] = useState(
+        () => window.smartLaneClock.format(new Date()),
+      );
+
+      useEffect(() => {
+        const timer = window.setInterval(
+          () => setCurrentTime(window.smartLaneClock.format(new Date())),
+          1000,
+        );
+        return () => window.clearInterval(timer);
+      }, []);
+
+      return (
+        <header className="topbar">
+          <h1 className="topbar__title">Live control</h1>
+
+          <div className="topbar__actions">
+
+            <button type="button" className="date-button">
+              <CalendarIcon />
+              Today
+            </button>
+
+            <p className="topbar__time">{currentTime}</p>
+
+            <p className="badge badge--online">
+              <span className="badge__dot" />
+              System online
+            </p>
+
+            <span className="topbar__bell"><BellIcon /></span>
+          </div>
+        </header>
+      );
+    }
+
+
+
+    function MiniLight({ active }) {
+      return (
+        <span className="mini-light">
+          {LAMPS.map((color) => (
+            <span
+              key={color}
+              className={`lamp lamp--${color}${active === color ? ' is-on' : ''}`}
+            />
+          ))}
+        </span>
+      );
+    }
+
+
+    function EmergencyBanner({ controlState }) {
+      const active = controlState?.mode === 'EMERGENCY';
+      const title = active ? 'Emergency clear active' : EMERGENCY.title;
+      const text = active
+        ? `Both ends are set to Wait · Automatic resumes in ${controlState.remaining_seconds ?? 0}s.`
+        : EMERGENCY.text;
+      return (
+        <section className={`alert-banner${active ? ' alert-banner--emergency' : ''}`}>
+          {active ? <SirenIcon /> : <ShieldCheckIcon />}
+          <p>
+            <span className="alert-banner__title">{title}</span>
+            <span className="alert-banner__text">{text}</span>
+          </p>
+        </section>
+      );
+    }
+
+
+    function SignalCards({ trafficControl, inferenceError }) {
+      const initialSignals = [
+        {
+          end: 'north',
+          label: 'North End',
+          light: inferenceError ? 'red' : 'green',
+          decision: inferenceError ? 'Wait' : 'Go',
+          waiting_counts: {},
+        },
+        {
+          end: 'south',
+          label: 'South End',
+          light: 'red',
+          decision: 'Wait',
+          waiting_counts: {},
+        },
+      ];
+      const signals = trafficControl?.signals?.length
+        ? trafficControl.signals
+        : initialSignals;
+      const seconds = trafficControl?.next_change_seconds;
+
+      return (
+        <section className="signal-grid">
+          {signals.map((signal) => (
+            <article
+              key={signal.end}
+              className={`signal-box signal-box--${signal.decision.toLowerCase()}`}
+            >
+              <p className="signal-box__name">{signal.label}</p>
+              <div className="signal-box__row">
+                <MiniLight active={signal.light} />
+                <p className="signal-box__state">
+                  {signal.light} · {signal.decision}
+                </p>
+              </div>
+              <p className="signal-box__waiting">
+                Vehicles: {Object.entries(signal.waiting_counts || {})
+                  .map(([classCode, count]) => `${classCode} ${count}`)
+                  .join(' · ') || 'None detected'}
+              </p>
+            </article>
+          ))}
+
+          <article className="decision-card">
+            <p className="decision-card__label">Current decision</p>
+            <p className="decision-card__value">
+              {trafficControl?.direction || (inferenceError ? 'Both ends Wait' : 'North → South')}
+            </p>
+            <div className="decision-card__row">
+              <div>
+                {trafficControl?.mode && (
+                  <p className="decision-card__note">
+                    Mode: {trafficControl.mode === 'EMERGENCY'
+                      ? 'Emergency'
+                      : trafficControl.mode === 'MANUAL' ? 'Manual override' : 'Automatic'}
+                  </p>
+                )}
+                <p className="decision-card__note">
+                  Pairing: {trafficControl?.pairing
+                    || (inferenceError ? 'Unavailable' : 'Waiting for live status')}
+                </p>
+                <p className="decision-card__note">
+                  {trafficControl?.reason || (inferenceError
+                    ? 'Automatic control is unavailable.'
+                    : 'Initial North-end priority')}
+                </p>
+                <p className="decision-card__note">
+                  {seconds === null || seconds === undefined
+                    ? 'No scheduled change'
+                    : 'Next change in:'}
+                </p>
+              </div>
+              <p className="decision-card__seconds">
+                {seconds === null || seconds === undefined ? '—' : `${seconds}s`}
+              </p>
+            </div>
+            <span className="progress">
+              <span
+                className="progress__bar"
+                style={{ width: `${trafficControl?.progress || 0}%` }}
+              />
+            </span>
+          </article>
+        </section>
+      );
+    }
+
+    function TrafficControlWarning({ trafficControl, inferenceError }) {
+      const warning = trafficControl?.warning || (inferenceError
+        ? `Live camera status is unavailable: ${inferenceError} Manual Override is recommended.`
+        : null);
+      if (!warning || (trafficControl && trafficControl.automatic_available)) {
+        return null;
+      }
+      const manualActive = trafficControl?.mode === 'MANUAL'
+        || trafficControl?.mode === 'EMERGENCY';
+      const detail = manualActive
+        ? `${warning} Manual control remains active and will return to Automatic when its timer expires.`
+        : warning;
+
+      return (
+        <section className="alert-banner alert-banner--emergency" role="alert" aria-live="assertive">
+          <SirenIcon />
+          <p>
+            <span className="alert-banner__title">
+              {manualActive ? 'Automatic signals paused · Manual override active' : 'Automatic signals paused'}
+            </span>
+            <span className="alert-banner__text">{detail}</span>
+          </p>
+        </section>
+      );
+    }
+
+    function buildTrafficControlView(automaticControl, controlState, inferenceError) {
+      if (
+        !controlState
+        || controlState.mode === 'AUTO'
+        || !controlState.signal_a
+        || !controlState.signal_b
+      ) {
+        return automaticControl;
+      }
+
+      const signalsByEnd = Object.fromEntries(
+        (automaticControl?.signals || []).map((signal) => [signal.end, signal]),
+      );
+      const signalAIsGreen = controlState.signal_a === 'GREEN';
+      const signalBIsGreen = controlState.signal_b === 'GREEN';
+      const signals = [
+        {
+          ...(signalsByEnd.north || {}),
+          end: 'north',
+          label: signalsByEnd.north?.label || 'North End',
+          light: signalAIsGreen ? 'green' : 'red',
+          decision: signalAIsGreen ? 'Go' : 'Wait',
+          waiting_counts: signalsByEnd.north?.waiting_counts || {},
+        },
+        {
+          ...(signalsByEnd.south || {}),
+          end: 'south',
+          label: signalsByEnd.south?.label || 'South End',
+          light: signalBIsGreen ? 'green' : 'red',
+          decision: signalBIsGreen ? 'Go' : 'Wait',
+          waiting_counts: signalsByEnd.south?.waiting_counts || {},
+        },
+      ];
+      const direction = signalAIsGreen && signalBIsGreen
+        ? 'North ↔ South'
+        : signalAIsGreen ? 'North → South'
+          : signalBIsGreen ? 'South → North' : 'Both ends Wait';
+      const timeoutSeconds = controlState.timeout_seconds || 1;
+      const remainingSeconds = controlState.remaining_seconds ?? 0;
+
+      return {
+        ...(automaticControl || {
+          automatic_available: false,
+          warning: inferenceError
+            ? `Live camera status is unavailable: ${inferenceError} Manual Override is recommended.`
+            : null,
+        }),
+        mode: controlState.mode,
+        action: controlState.action,
+        expires_at: controlState.expires_at,
+        remaining_seconds: remainingSeconds,
+        signals,
+        direction,
+        pairing: controlState.mode === 'EMERGENCY' ? 'Emergency clear' : 'Manual override',
+        reason: controlState.reason || 'Manual signal command is active.',
+        next_change_seconds: remainingSeconds,
+        progress: Math.max(
+          0,
+          Math.min(100, Math.round(
+            ((timeoutSeconds - remainingSeconds) / timeoutSeconds) * 100,
+          )),
+        ),
+      };
+    }
+
+
+    function CameraPanels({
+      cameraState,
+      loading,
+      error,
+      stagedAssignments,
+      dirty,
+      saving,
+      isAdmin,
+      onSelectionChange,
+      onApply,
+      inferenceStatus,
+      inferenceError,
+    }) {
+      return (
+        <section className="camera-section">
+          {loading && <p className="camera__message">Loading camera slots…</p>}
+          {error && <p className="camera__message camera__message--error" role="alert">{error}</p>}
+          {cameraState && (
+            <>
+              {cameraState.worker_error && (
+                <p className="camera__message camera__message--error" role="status">
+                  Vision worker unavailable: {cameraState.worker_error}
+                </p>
+              )}
+              {cameraState.activation_errors.map((item) => (
+                <p key={item.camera_id} className="camera__message camera__message--error" role="status">
+                  Camera {item.camera_id}: {item.error}
+                </p>
+              ))}
+              <section className="camera-grid">
+                {cameraState.slots.map((slot) => {
+                  const statusClass = slot.status === 'ONLINE'
+                    ? 'badge--active'
+                    : slot.status === 'FAULT' ? 'badge--wait' : 'badge--disabled';
+                  const assigned = slot.camera_id !== null;
+                  const cameraActive = slot.status === 'ONLINE';
+                  const selectedCamera = stagedAssignments[slot.slot_id] || '';
+
+                  return (
+                    <article key={slot.slot_id} className="panel">
+                      <div className="panel__header panel__header--center">
+                        <div>
+                          <h2 className="panel__title">{slot.camera_name || 'Camera slot'}</h2>
+                          <p className="panel__subtitle">{slot.region}</p>
+                        </div>
+                        <span className={`badge ${statusClass}`}>
+                          <span className="badge__dot" />
+                          {slot.status}
+                        </span>
+                      </div>
+
+                      <LiveCameraPreview
+                        slot={slot}
+                        isAdmin={isAdmin}
+                        inferenceStatus={inferenceStatus}
+                        inferenceError={inferenceError}
+                      />
+
+                      {isAdmin && assigned && (
+                        <div className="camera-diagnostics" aria-label="Camera preprocessing diagnostics">
+                          <p>
+                            <strong>Global cap</strong>
+                            <span>{cameraState.global_max_resolution
+                              ? `${cameraState.global_max_resolution.width} × ${cameraState.global_max_resolution.height}`
+                              : 'Unavailable'}</span>
+                          </p>
+                          <p>
+                            <strong>Source resolution</strong>
+                            <span>{slot.source_resolution
+                              ? `${slot.source_resolution.width} × ${slot.source_resolution.height}`
+                              : 'Unavailable until the first frame'}</span>
+                          </p>
+                          <p>
+                            <strong>Detection resolution</strong>
+                            <span>{slot.detection_resolution
+                              ? `${slot.detection_resolution.width} × ${slot.detection_resolution.height}`
+                              : 'Unavailable'}</span>
+                          </p>
+                          <p>
+                            <strong>Detection target mode</strong>
+                            <span>{slot.preprocessing_mode || 'Unavailable'}</span>
+                          </p>
+                          {cameraActive ? (
+                            <a
+                              className="action-button action-button--light camera-settings__link"
+                              href={`/settings?camera_id=${slot.camera_id}#camera-preprocessing`}
+                            >
+                              Configure camera
+                            </a>
+                          ) : (
+                            <span
+                              className="action-button action-button--light camera-settings__link"
+                              aria-disabled="true"
+                              title="Camera must be online before resolution settings can be configured"
+                            >
+                              Configure camera
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {isAdmin && (
+                        <label className="camera-slot__label">
+                          Camera for {slot.region}
+                          <select
+                            className="camera-slot__select"
+                            value={selectedCamera}
+                            onChange={(event) => onSelectionChange(slot.slot_id, event.target.value)}
+                            disabled={saving}
+                          >
+                            <option value="">Inactive — no camera</option>
+                            {cameraState.cameras.map((camera) => {
+                              const chosenElsewhere = cameraState.slots.some(
+                                (otherSlot) =>
+                                  otherSlot.slot_id !== slot.slot_id
+                                  && stagedAssignments[otherSlot.slot_id] === String(camera.camera_id),
+                              );
+                              return (
+                                <option
+                                  key={camera.camera_id}
+                                  value={String(camera.camera_id)}
+                                  disabled={chosenElsewhere}
+                                >
+                                  {camera.camera_name} · {camera.region} · Source {camera.source} · {camera.status}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </label>
+                      )}
+                    </article>
+                  );
+                })}
+              </section>
+              {isAdmin && (
+                <div className="camera-slot__actions">
+                  <button
+                    type="button"
+                    className="action-button action-button--teal"
+                    disabled={!dirty || saving}
+                    onClick={onApply}
+                  >
+                    {saving ? 'Applying camera setup…' : 'Apply camera setup'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      );
+    }
+
+
+    function ManualControl({
+      controlState,
+      trafficControl,
+      inferenceError,
+      stateError,
+      canControl,
+      onStateChange,
+    }) {
+      const [mode, setMode] = useState('Manual');
+      const [minutes, setMinutes] = useState(2);
+      const [submitting, setSubmitting] = useState(false);
+      const [actionError, setActionError] = useState('');
+      const [actionMessage, setActionMessage] = useState('');
+      const [pendingMode, setPendingMode] = useState(null);
+      const activeMode = controlState?.mode || trafficControl?.mode || 'AUTO';
+      const displayMode = pendingMode || activeMode;
+      const modeClass = displayMode === 'EMERGENCY'
+        ? 'control-card--emergency'
+        : displayMode === 'MANUAL' ? 'control-card--manual' : 'control-card--automatic';
+      const modeLabel = submitting && mode === 'Automatic' && activeMode !== 'AUTO'
+        ? 'Returning to Automatic…'
+        : pendingMode === 'EMERGENCY'
+          ? 'Applying Emergency clear…'
+          : pendingMode === 'MANUAL'
+            ? 'Applying manual override…'
+            : activeMode === 'EMERGENCY'
+              ? 'Emergency clear active'
+              : activeMode === 'MANUAL'
+                ? 'Manual override active'
+                : 'Automatic control active';
+      const signals = trafficControl?.signals?.length
+        ? trafficControl.signals
+        : [
+          {
+            end: 'north',
+            label: 'North End',
+            light: inferenceError ? 'red' : 'green',
+            decision: inferenceError ? 'Wait' : 'Go',
+          },
+          {
+            end: 'south',
+            label: 'South End',
+            light: 'red',
+            decision: 'Wait',
+          },
+        ];
+      const decisionDirection = trafficControl?.direction
+        || (inferenceError ? 'Both ends Wait' : 'North → South');
+      const decisionReason = trafficControl?.reason
+        || (inferenceError ? 'Automatic control is unavailable.' : 'Initial North-end priority.');
+      const controlWarning = trafficControl?.warning || (inferenceError
+        ? `Live camera status is unavailable: ${inferenceError}`
+        : null);
+
+      async function sendCommand(url, options, successMessage, nextMode) {
+        setSubmitting(true);
+        setPendingMode(nextMode === 'AUTO' ? null : nextMode);
+        setActionError('');
+        setActionMessage('');
+        try {
+          const response = await window.smartLaneSession.authenticatedFetch(url, options);
+          const body = await response.json();
+          if (!response.ok) {
+            throw new Error(body.detail || `Signal command failed (HTTP ${response.status}).`);
+          }
+          onStateChange(body);
+          setActionMessage(successMessage);
+        } catch (error) {
+          console.error(error);
+          setActionError(error.message);
+        } finally {
+          setSubmitting(false);
+          setPendingMode(null);
+        }
+      }
+
+      function applyAction(action, successMessage) {
+        return sendCommand(
+          '/api/v1/live-control/actions',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, timeout_minutes: minutes }),
+          },
+          successMessage,
+          action === 'EMERGENCY_CLEAR' ? 'EMERGENCY' : 'MANUAL',
+        );
+      }
+
+      function returnToAutomatic() {
+        setMode('Automatic');
+        return sendCommand(
+          '/api/v1/live-control/automatic',
+          { method: 'POST' },
+          'Automatic signal control resumed.',
+          'AUTO',
+        );
+      }
+
+      return (
+        <section className={`panel control-card ${modeClass}`}>
+          <h2 className="panel__title">Signal control</h2>
+          <p className="panel__subtitle">Automatic status and manual overrides</p>
+          <p
+            className={`control-card__mode control-card__mode--${displayMode.toLowerCase()}`}
+            role="status"
+          >
+            {modeLabel}
+          </p>
+          {(stateError || actionError) && (
+            <p className="camera__message camera__message--error" role="alert">
+              {actionError || stateError}
+            </p>
+          )}
+          {actionMessage && (
+            <p className="camera__message" role="status">{actionMessage}</p>
+          )}
+
+          <div className="segmented">
+            {MODES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`segmented__item${mode === item ? ' is-active' : ''}`}
+                onClick={() => setMode(item)}
+                aria-pressed={mode === item}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+
+          {mode === 'Automatic' ? (
+            <div className="control-status">
+              <div className="control-status__signals" aria-label="Current road-end signal status">
+                {signals.map((signal) => (
+                  <div
+                    key={signal.end}
+                    className={`control-status__signal signal-box signal-box--${signal.decision.toLowerCase()}`}
+                  >
+                    <p className="signal-box__name">{signal.label}</p>
+                    <div className="signal-box__row">
+                      <MiniLight
+                        active={signal.light || (signal.decision === 'Go' ? 'green' : 'red')}
+                      />
+                      <p className="signal-box__state">{signal.decision}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="control-status__decision">
+                <p className="control-status__label">Current decision</p>
+                <p className="control-status__direction">{decisionDirection}</p>
+                <p className="control-status__reason">{decisionReason}</p>
+                {((!trafficControl || !trafficControl.automatic_available) || inferenceError)
+                  && controlWarning && (
+                  <p className="control-status__warning" role="status">
+                    {controlWarning}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="control-list">
+                <button
+                  type="button"
+                  className="action-button action-button--light action-button--full"
+                  disabled={!canControl || submitting}
+                  onClick={() => applyAction('FORCE_A', 'North → South granted.')}
+                >
+                  <ArrowDownIcon />
+                  Allow A · North → South
+                </button>
+                <button
+                  type="button"
+                  className="action-button action-button--light action-button--full"
+                  disabled={!canControl || submitting}
+                  onClick={() => applyAction('FORCE_B', 'South → North granted.')}
+                >
+                  <ArrowUpIcon />
+                  Allow B · South → North
+                </button>
+                <button
+                  type="button"
+                  className="action-button action-button--light action-button--full"
+                  disabled={!canControl || submitting}
+                  onClick={() => applyAction('ALL_RED', 'Both ends set to Wait.')}
+                >
+                  <StopIcon />
+                  Stop Both
+                </button>
+                <button
+                  type="button"
+                  className="action-button action-button--teal action-button--full"
+                  disabled={!canControl || submitting || activeMode === 'AUTO'}
+                  onClick={returnToAutomatic}
+                >
+                  <RefreshIcon />
+                  Return to Automatic
+                </button>
+                <button
+                  type="button"
+                  className="action-button action-button--red action-button--full"
+                  disabled={!canControl || submitting}
+                  onClick={() => applyAction(
+                    'EMERGENCY_CLEAR',
+                    'Emergency clear active; both ends set to Wait.',
+                  )}
+                >
+                  <SirenIcon />
+                  Emergency clear
+                </button>
+              </div>
+
+              <div className="range-block">
+                <p className="range-block__label">
+                  Manual timeout: {minutes} {minutes === 1 ? 'min' : 'mins'}
+                </p>
+                <input
+                  type="range"
+                  className="range"
+                  min="1"
+                  max="5"
+                  step="1"
+                  value={minutes}
+                  onChange={(event) => setMinutes(Number(event.target.value))}
+                  aria-label="Manual timeout in minutes"
+                  disabled={submitting}
+                />
+              </div>
+            </>
+          )}
+          {!canControl && (
+            <p className="camera__message" role="status">
+              Manual signal control is available to Administrators and Traffic Enforcers.
+            </p>
+          )}
+        </section>
+      );
+    }
+
+
+    function LiveDetections() {
+      const { detections, loading, error } = (
+        window.smartLaneDetectionEvents.useRecentDetections(5000)
+      );
+
+      return (
+        <section className="panel">
+          <div className="panel__header panel__header--center">
+            <h2 className="panel__title">Live unique detections</h2>
+            <a className="text-link text-link--small" href="/reports">
+              View recent detections
+              <ArrowIcon />
+            </a>
+          </div>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Time (PHT)</th>
+                  <th>Camera / end(s)</th>
+                  <th>Vehicle</th>
+                  <th>Confidence</th>
+                  <th>Re-ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detections.map((detection) => {
+                  return (
+                    <tr key={detection.identity_id}>
+                      <td>{window.smartLaneDetectionEvents.formatTime(detection.detected_at)}</td>
+                      <td>{detection.locations.join(' · ')}</td>
+                      <td>
+                        {detection.class_code} · {detection.class_label}
+                        {detection.yolo_class_name
+                          ? ` · ${detection.yolo_class_name}`
+                          : ''}
+                      </td>
+                      <td>{(detection.confidence * 100).toFixed(1)}%</td>
+                      <td>
+                        <span className={`badge ${detection.reid_matched ? 'badge--go' : 'badge--soft'}`}>
+                          {detection.reid_matched ? 'Linked' : 'Not linked'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {loading && detections.length === 0 && (
+                  <tr><td colSpan="5">Loading recent detections…</td></tr>
+                )}
+                {!loading && error && detections.length === 0 && (
+                  <tr><td colSpan="5" role="alert">{error}</td></tr>
+                )}
+                {!loading && !error && detections.length === 0 && (
+                  <tr><td colSpan="5">Waiting for vehicle detections.</td></tr>
+                )}
+                {error && detections.length > 0 && (
+                  <tr><td colSpan="5" role="status">Refresh failed: {error}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      );
+    }
+
+
+    function App() {
+      const [currentUser, setCurrentUser] = useState(null);
+      const [cameraState, setCameraState] = useState(null);
+      const [stagedAssignments, setStagedAssignments] = useState({});
+      const [cameraLoading, setCameraLoading] = useState(true);
+      const [cameraSaving, setCameraSaving] = useState(false);
+      const [cameraError, setCameraError] = useState('');
+      const [inferenceStatus, setInferenceStatus] = useState(null);
+      const [inferenceError, setInferenceError] = useState('');
+      const [signalControlState, setSignalControlState] = useState(null);
+      const [signalControlError, setSignalControlError] = useState('');
+      const signalControlRequestId = useRef(0);
+      const trafficControl = buildTrafficControlView(
+        inferenceStatus?.traffic_control,
+        signalControlState,
+        inferenceError,
+      );
+      const canControl = Boolean(
+        currentUser
+        && ['ADMINISTRATOR', 'ENFORCER'].includes(currentUser.role),
+      );
+      const hasUnsavedChanges = useRef(false);
+      const hasOnlineCamera = Boolean(cameraState?.slots.some(
+        (slot) => slot.status === 'ONLINE' && slot.camera_id !== null,
+      ));
+
+      useEffect(() => {
+        let isMounted = true;
+        let timer = null;
+
+        async function refreshSignalControlState() {
+          const requestId = signalControlRequestId.current + 1;
+          signalControlRequestId.current = requestId;
+          try {
+            const response = await window.smartLaneSession.authenticatedFetch(
+              '/api/v1/live-control/state',
+            );
+            const body = await response.json();
+            if (!response.ok) {
+              throw new Error(body.detail || `Could not load signal control state (HTTP ${response.status}).`);
+            }
+            if (!isMounted || requestId !== signalControlRequestId.current) return;
+            setSignalControlState(body);
+            setSignalControlError('');
+          } catch (error) {
+            if (isMounted && requestId === signalControlRequestId.current) {
+              setSignalControlError(error.message);
+            }
+          } finally {
+            if (isMounted) {
+              timer = window.setTimeout(refreshSignalControlState, 1000);
+            }
+          }
+        }
+
+        refreshSignalControlState();
+        return () => {
+          isMounted = false;
+          if (timer !== null) window.clearTimeout(timer);
+        };
+      }, []);
+
+      function updateSignalControlState(nextState) {
+        signalControlRequestId.current += 1;
+        setSignalControlState(nextState);
+        setSignalControlError('');
+      }
+
+      useEffect(() => {
+        let isMounted = true;
+        let isInitialLoad = true;
+
+        async function refreshCameraSlots() {
+          try {
+            const response = await window.smartLaneSession.authenticatedFetch(
+              '/api/v1/vision/camera-slots',
+            );
+            const body = await response.json();
+            if (!response.ok) {
+              throw new Error(body.detail || `Could not load camera slots (HTTP ${response.status}).`);
+            }
+            if (!isMounted) return;
+            setCameraState(body);
+            setCameraError('');
+            if (!hasUnsavedChanges.current) {
+              setStagedAssignments(Object.fromEntries(
+                body.slots.map((slot) => [
+                  slot.slot_id,
+                  slot.camera_id === null ? '' : String(slot.camera_id),
+                ]),
+              ));
+            }
+          } catch (loadError) {
+            console.error(loadError);
+            if (isMounted) setCameraError(loadError.message);
+          } finally {
+            if (isMounted && isInitialLoad) {
+              setCameraLoading(false);
+              isInitialLoad = false;
+            }
+          }
+        }
+
+        refreshCameraSlots();
+        const timer = window.setInterval(refreshCameraSlots, 10000);
+        return () => {
+          isMounted = false;
+          window.clearInterval(timer);
+        };
+      }, []);
+
+      useEffect(() => {
+        let isMounted = true;
+        let timer = null;
+        let interval = hasOnlineCamera ? 100 : 1000;
+
+        async function refreshInferenceStatus() {
+          const requestStartedAt = performance.now();
+          try {
+            const response = await window.smartLaneSession.authenticatedFetch(
+              '/api/v1/vision/inference/status',
+            );
+            const body = await response.json();
+            console.log(body);
+            if (!response.ok) {
+              throw new Error(body.detail || `Could not load detections (HTTP ${response.status}).`);
+            }
+            if (!isMounted) return;
+            setInferenceStatus(body);
+            setInferenceError('');
+          } catch (error) {
+            if (isMounted) {
+              setInferenceStatus(null);
+              setInferenceError(error.message);
+              interval = 1000;
+            }
+          } finally {
+            if (isMounted) {
+              const elapsed = performance.now() - requestStartedAt;
+              timer = window.setTimeout(
+                refreshInferenceStatus,
+                Math.max(0, interval - elapsed),
+              );
+            }
+          }
+        }
+
+        refreshInferenceStatus();
+        return () => {
+          isMounted = false;
+          if (timer !== null) window.clearTimeout(timer);
+        };
+      }, [hasOnlineCamera]);
+
+      const dirty = Boolean(cameraState) && cameraState.slots.some((slot) => (
+        (stagedAssignments[slot.slot_id] || '')
+        !== (slot.camera_id === null ? '' : String(slot.camera_id))
+      ));
+
+      useEffect(() => {
+        hasUnsavedChanges.current = dirty;
+      }, [dirty]);
+
+      function updateStagedAssignment(slotId, cameraId) {
+        setStagedAssignments((previous) => ({
+          ...previous,
+          [slotId]: cameraId,
+        }));
+      }
+
+      async function applyCameraSetup() {
+        if (!dirty || !window.confirm(
+          'Applying this camera setup may stop or restart camera streams. Continue?',
+        )) return;
+
+        setCameraSaving(true);
+        setCameraError('');
+        try {
+          const response = await window.smartLaneSession.authenticatedFetch(
+            '/api/v1/vision/camera-slots',
+            {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                assignments: cameraState.slots.map((slot) => ({
+                  slot_id: slot.slot_id,
+                  camera_id: stagedAssignments[slot.slot_id]
+                    ? Number(stagedAssignments[slot.slot_id])
+                    : null,
+                })),
+              }),
+            },
+          );
+          const body = await response.json();
+          if (!response.ok) {
+            throw new Error(body.detail || `Could not apply camera setup (HTTP ${response.status}).`);
+          }
+          setCameraState(body);
+          setStagedAssignments(Object.fromEntries(
+            body.slots.map((slot) => [
+              slot.slot_id,
+              slot.camera_id === null ? '' : String(slot.camera_id),
+            ]),
+          ));
+          hasUnsavedChanges.current = false;
+        } catch (saveError) {
+          console.error(saveError);
+          setCameraError(saveError.message);
+        } finally {
+          setCameraSaving(false);
+        }
+      }
+
+      return (
+        <div className="page page--dashboard">
+          <Sidebar onUserLoaded={setCurrentUser} />
+          <main className="main">
+            <Topbar />
+            <div className="content">
+              <EmergencyBanner controlState={signalControlState} />
+            <TrafficControlWarning
+              trafficControl={trafficControl}
+              inferenceError={inferenceError}
+            />
+            <SignalCards
+              trafficControl={trafficControl}
+              inferenceError={inferenceError}
+            />
+              <CameraPanels
+                cameraState={cameraState}
+                loading={cameraLoading}
+                error={cameraError}
+                stagedAssignments={stagedAssignments}
+                dirty={dirty}
+                saving={cameraSaving}
+                isAdmin={currentUser && currentUser.role === 'ADMINISTRATOR'}
+                inferenceStatus={inferenceStatus}
+                inferenceError={inferenceError}
+                onSelectionChange={updateStagedAssignment}
+                onApply={applyCameraSetup}
+              />
+              <div className="split split--right">
+                <ManualControl
+                  controlState={signalControlState}
+                  trafficControl={trafficControl}
+                  inferenceError={inferenceError}
+                  stateError={signalControlError}
+                  canControl={canControl}
+                  onStateChange={updateSignalControlState}
+                />
+                <LiveDetections />
+              </div>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

@@ -1,0 +1,1400 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Settings | Vision Vanguard</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div id="root"></div>
+
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"></script>
+  <script src="/session.js"></script>
+  <script src="/clock.js"></script>
+
+  <script type="text/babel">
+
+    /* 
+    BACKEND: Lahat ng data sa page nato galing sa constants sa baba (SETTINGS, PAIRING, ZONE, CAMERA_OPTIONS, ALERT_CHANNELS).
+    REPLACE NYO YUNG CONSTANTS. DUN NYO ILAGAY YUNG API DATA.*/ 
+    // BACKEND: SETTINGS - Eto yung current values ng lahat ng inputs sa page nato. Yung field names ay same sa keys sa baba. Yung alertEmergency and alertFault ay true or false, yung iba ay strings. Pag '' yung recipient or retention, walang saved value (placeholder lang lalabas).
+    const SETTINGS = {
+      camera: 'Camera B · South',
+      redClearance: '5',
+      minGreen: '10',
+      maxGreen: '30',
+      emergencyHold: '30',
+      alertChannel: 'Telegram bot',
+      recipient: '',
+      alertEmergency: true,
+      alertFault: true,
+      retention: '',
+    };
+
+    // BACKEND: PAIRING - isa per vehicle pair. Yung allowed ay true or false lang.
+    const PAIRING = [
+      { id: 1, pair: '2W + 2W', allowed: true },
+      { id: 2, pair: '2W + 4W', allowed: false },
+      { id: 3, pair: '4W + 4W', allowed: false },
+    ];
+
+    // BACKEND: ZONE - Yung saved ay true or false (pang "Zone saved" badge). Yung area ay yung detection zone, naka percent (0 to 100) ng preview, hindi pixels. Yung boxes ay sample detections lang sa preview.
+    const ZONE = {
+      saved: true,
+      vertices: 4,
+      coverage: '21%',
+      area: { left: 33, top: 28, width: 33, height: 62 },
+    };
+
+    // BACKEND: CAMERA_OPTIONS and ALERT_CHANNELS - eto yung laman ng dropdowns. Pwede nyong dagdagan or bawasan.
+    const CAMERA_OPTIONS = ['Camera A · North', 'Camera B · South'];
+    const ALERT_CHANNELS = ['Telegram bot', 'SMS', 'Email'];
+    const VISION_WORKER_URL = 'http://127.0.0.1:8001';
+
+    const { useEffect, useLayoutEffect, useState } = React;
+
+    function calculateLetterboxedRect(containerRect, sourceResolution) {
+      if (!containerRect) return null;
+      const sourceRatio = sourceResolution?.width && sourceResolution?.height
+        ? sourceResolution.width / sourceResolution.height
+        : 16 / 9;
+      const frameRatio = containerRect.width / containerRect.height;
+      let width = containerRect.width;
+      let height = containerRect.height;
+      let left = 0;
+      let top = 0;
+      if (sourceRatio > frameRatio) {
+        height = containerRect.width / sourceRatio;
+        top = (containerRect.height - height) / 2;
+      } else {
+        width = containerRect.height * sourceRatio;
+        left = (containerRect.width - width) / 2;
+      }
+      return { left, top, width, height };
+    }
+
+    function LogoMark() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 20V4M3 8l4-4 4 4" />
+          <path d="M17 4v16M13 16l4 4 4-4" />
+        </svg>
+      );
+    }
+
+    function DashboardIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="9" rx="1" />
+          <rect x="14" y="3" width="7" height="5" rx="1" />
+          <rect x="14" y="12" width="7" height="9" rx="1" />
+          <rect x="3" y="16" width="7" height="5" rx="1" />
+        </svg>
+      );
+    }
+
+    function LiveIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="2" />
+          <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
+          <path d="M7.76 16.24a6 6 0 0 1 0-8.48" />
+          <path d="M16.24 7.76a6 6 0 0 1 0 8.48" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      );
+    }
+
+    function ReportsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18" />
+          <path d="M18 17V9" />
+          <path d="M13 17V5" />
+          <path d="M8 17v-3" />
+        </svg>
+      );
+    }
+
+    function UsersIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    }
+
+    function SettingsIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 4h-7" />
+          <path d="M10 4H3" />
+          <path d="M21 12h-9" />
+          <path d="M8 12H3" />
+          <path d="M21 20h-5" />
+          <path d="M12 20H3" />
+          <path d="M14 2v4" />
+          <path d="M8 10v4" />
+          <path d="M16 18v4" />
+        </svg>
+      );
+    }
+
+    function CalendarIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4" />
+          <path d="M8 2v4" />
+          <path d="M3 10h18" />
+        </svg>
+      );
+    }
+
+    function BellIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+      );
+    }
+
+    function LogoutIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <path d="m16 17 5-5-5-5" />
+          <path d="M21 12H9" />
+        </svg>
+      );
+    }
+
+    function DownloadIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 15V3" />
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <path d="m7 10 5 5 5-5" />
+        </svg>
+      );
+    }
+
+    function SaveIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+          <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+          <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+        </svg>
+      );
+    }
+
+    function ResetIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      );
+    }
+
+    function CameraIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" />
+          <circle cx="12" cy="13" r="3" />
+        </svg>
+      );
+    }
+
+    function DrawZoneIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+          <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+          <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+          <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+        </svg>
+      );
+    }
+
+    function EraserIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+          <path d="M22 21H7" />
+          <path d="m5 11 9 9" />
+        </svg>
+      );
+    }
+
+    function DatabaseIcon() {
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <ellipse cx="12" cy="5" rx="9" ry="3" />
+          <path d="M3 5V19A9 3 0 0 0 21 19V5" />
+          <path d="M3 12A9 3 0 0 0 21 12" />
+        </svg>
+      );
+    }
+
+    const NAV_ITEMS = [
+      { label: 'Dashboard', href: '/dashboard', icon: <DashboardIcon />, active: false },
+      { label: 'Live control', href: '/live', icon: <LiveIcon />, active: false },
+      { label: 'Reports', href: '/reports', icon: <ReportsIcon />, active: false },
+      { label: 'Users', href: '/users', icon: <UsersIcon />, active: false },
+      { label: 'Settings', href: '/settings', icon: <SettingsIcon />, active: true },
+    ];
+
+
+    function Sidebar() {
+      const [currentUser, setCurrentUser] = useState(null);
+      const [profileError, setProfileError] = useState(false);
+
+      useEffect(() => {
+        let isMounted = true;
+        window.smartLaneSession.getCurrentUser()
+          .then((user) => {
+            if (isMounted && user) setCurrentUser(user);
+          })
+          .catch((error) => {
+            console.error(error);
+            if (isMounted) setProfileError(true);
+          });
+        return () => { isMounted = false; };
+      }, []);
+
+      return (
+        <aside className="sidebar">
+          <header className="brand brand--sidebar">
+            <span className="brand__mark"><LogoMark /></span>
+            <span className="brand__name">
+              <span>Vision</span>
+              <span>Vanguard</span>
+            </span>
+          </header>
+
+          <p className="sidebar__label">Operations workspace</p>
+
+          <nav className="nav">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.label}
+                className={`nav__item${item.active ? ' is-active' : ''}`}
+                href={item.href}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </a>
+            ))}
+          </nav>
+
+
+          <footer className="sidebar__footer">
+            <div className="user">
+              <span className="user__avatar">
+                {currentUser ? window.smartLaneSession.getInitials(currentUser) : ''}
+              </span>
+              <span className="user__info">
+                <span className="user__name">
+                  {currentUser ? currentUser.full_name : profileError ? 'Profile unavailable' : 'Loading profile...'}
+                </span>
+                <span className="user__role">
+                  {currentUser ? window.smartLaneSession.formatRole(currentUser.role) : ''}
+                </span>
+              </span>
+            </div>
+          
+            <button type="button" className="logout" onClick={window.smartLaneSession.logout}>
+              <LogoutIcon />
+              Logout
+            </button>
+          </footer>
+        </aside>
+      );
+    }
+
+
+    function Topbar() {
+      const [currentTime, setCurrentTime] = useState(
+        () => window.smartLaneClock.format(new Date()),
+      );
+
+      useEffect(() => {
+        const timer = window.setInterval(
+          () => setCurrentTime(window.smartLaneClock.format(new Date())),
+          1000,
+        );
+        return () => window.clearInterval(timer);
+      }, []);
+
+      return (
+        <header className="topbar">
+          <h1 className="topbar__title">Settings</h1>
+
+          <div className="topbar__actions">
+
+            <button type="button" className="date-button">
+              <CalendarIcon />
+              Today
+            </button>
+
+            <p className="topbar__time">{currentTime}</p>
+
+            <p className="badge badge--online">
+              <span className="badge__dot" />
+              System online
+            </p>
+
+            <span className="topbar__bell"><BellIcon /></span>
+          </div>
+        </header>
+      );
+    }
+
+
+
+    function SettingsToolbar({ onReset, onSave, saving, message }) {
+      return (
+        <div className="toolbar toolbar--end">
+          {/* 
+            BACKEND: Yung Reset to defaults ay ibabalik yung lahat sa default values (naka lagay na onReset). 
+            Yung Save changes naman ay dapat mag send ng buong values and pairing sa save endpoint (lagyan nyo ng onClick).
+          */}
+          <button type="button" className="action-button action-button--light" onClick={onReset}>
+            <ResetIcon />
+            Reset to defaults
+          </button>
+          {message && (
+            <p className={`form-message form-message--${message.type}`} role="status">{message.text}</p>
+          )}
+          <button type="button" className="action-button action-button--green" onClick={onSave} disabled={saving}>
+            <SaveIcon />
+            {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      );
+    }
+
+
+    function TimingPanel({ values, onChange }) {
+      return (
+        <section className="panel">
+          <h2 className="panel__title">Signal timing</h2>
+
+          <div className="stack-form">
+            <div className="field">
+              <label className="field__label" htmlFor="redClearance">Red clearance interval (s)</label>
+              <input
+                className="field__input"
+                id="redClearance"
+                name="redClearance"
+                type="text"
+                inputMode="numeric"
+                value={values.redClearance}
+                onChange={onChange}
+              />
+            </div>
+
+            <div className="field-pair">
+              <div className="field">
+                <label className="field__label" htmlFor="minGreen">Minimum green (s)</label>
+                <input
+                  className="field__input"
+                  id="minGreen"
+                  name="minGreen"
+                  type="text"
+                  inputMode="numeric"
+                  value={values.minGreen}
+                  onChange={onChange}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="maxGreen">Maximum green (s)</label>
+                <input
+                  className="field__input"
+                  id="maxGreen"
+                  name="maxGreen"
+                  type="text"
+                  inputMode="numeric"
+                  value={values.maxGreen}
+                  onChange={onChange}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="field__label" htmlFor="emergencyHold">Emergency hold time (s) · Simulation</label>
+              <input
+                className="field__input"
+                id="emergencyHold"
+                name="emergencyHold"
+                type="text"
+                inputMode="numeric"
+                value={values.emergencyHold}
+                onChange={onChange}
+              />
+            </div>
+          </div>
+        </section>
+      );
+    }
+
+
+    function PairingPanel({ pairing, onToggle }) {
+      const enabled = pairing.filter((rule) => rule.allowed).map((rule) => rule.pair).join(', ');
+
+      return (
+        <section className="panel">
+          <h2 className="panel__title">Pairing rules</h2>
+          <p className="panel__subtitle">Who may pass together</p>
+
+          <div className="table-wrap">
+            <table className="table table--compact">
+              <thead>
+                <tr>
+                  <th>Vehicle pair</th>
+                  <th>Allowed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pairing.map((rule) => (
+                  <tr key={rule.id}>
+                    <td className="table__strong">{rule.pair}</td>
+                    <td>
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={rule.allowed}
+                          onChange={() => onToggle(rule.id)}
+                        />
+                        <span>{rule.allowed ? 'Allowed' : 'Not allowed'}</span>
+                      </label>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* BACKEND: Yung note sa baba ay automatic na nag uupdate base sa PAIRING. Yung "Defaults to confirmed after on-site testing." ay fixed text lang. */}
+          <p className="note-box">
+            <span className="note-box__title">
+              {enabled ? `${enabled} pairing enabled` : 'No pairing enabled'}
+            </span>
+            <span className="note-box__text">Defaults to confirmed after on-site testing.</span>
+          </p>
+        </section>
+      );
+    }
+
+
+    function AlertsPanel({ values, onChange }) {
+      return (
+        <section className="panel">
+          <h2 className="panel__title">Alerts and data</h2>
+          <p className="panel__subtitle">Notification preferences and record retention</p>
+
+          <div className="form-grid">
+            <div className="field">
+              <label className="field__label" htmlFor="alertChannel">Alert channel</label>
+              <select
+                className="field__input field__select"
+                id="alertChannel"
+                name="alertChannel"
+                value={values.alertChannel}
+                onChange={onChange}
+              >
+                {ALERT_CHANNELS.map((channel) => (
+                  <option key={channel} value={channel}>{channel}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field__label" htmlFor="recipient">Recipient (Chat ID or number)</label>
+              <input
+                className="field__input"
+                id="recipient"
+                name="recipient"
+                type="text"
+                placeholder="123456789101"
+                value={values.recipient}
+                onChange={onChange}
+              />
+            </div>
+          </div>
+
+          <div className="checkbox-list">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                name="alertEmergency"
+                checked={values.alertEmergency}
+                onChange={onChange}
+              />
+              <span>Alert when an emergency vehicle is detected</span>
+            </label>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                name="alertFault"
+                checked={values.alertFault}
+                onChange={onChange}
+              />
+              <span>Alert on camera or controller fault</span>
+            </label>
+          </div>
+
+          <div className="field field--narrow">
+            <label className="field__label" htmlFor="retention">Log retention (days)</label>
+            <input
+              className="field__input"
+              id="retention"
+              name="retention"
+              type="text"
+              inputMode="numeric"
+              placeholder="1,10,30..."
+              value={values.retention}
+              onChange={onChange}
+            />
+          </div>
+
+          {/* BACKEND: Lagyan nyo ng onClick yung Back up now (mag back up ng records) and Export configuration (mag download ng settings file). */}
+          <div className="button-row button-row--start">
+            <button type="button" className="action-button action-button--blue">
+              <DatabaseIcon />
+              Back up now
+            </button>
+            <button type="button" className="action-button action-button--teal">
+              <DownloadIcon />
+              Export configuration
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+
+    function formatResolution(resolution) {
+      return resolution
+        ? `${resolution.width} × ${resolution.height}`
+        : 'Unavailable until the first frame';
+    }
+
+    function getDetectionResolution(
+      camera,
+      maxResolution,
+      preprocessingMode,
+      roiWidth = 1,
+      roiHeight = 1,
+      fallbackResolution,
+    ) {
+      const sourceResolution = [
+        camera?.preview_resolution,
+        camera?.source_resolution,
+        fallbackResolution,
+      ].find((resolution) => {
+        const width = Number(resolution?.width);
+        const height = Number(resolution?.height);
+        return Number.isFinite(width) && width > 0
+          && Number.isFinite(height) && height > 0;
+      });
+      const sourceWidth = Number(sourceResolution?.width);
+      const sourceHeight = Number(sourceResolution?.height);
+      const maxWidth = Number(maxResolution?.width);
+      const maxHeight = Number(maxResolution?.height);
+      if (![sourceWidth, sourceHeight, maxWidth, maxHeight].every(Number.isFinite)
+        || sourceWidth <= 0 || sourceHeight <= 0 || maxWidth <= 0 || maxHeight <= 0) {
+        return null;
+      }
+
+      const scale = Math.min(maxWidth / sourceWidth, maxHeight / sourceHeight, 1);
+      const frameWidth = Math.max(1, Math.min(maxWidth, Math.round(sourceWidth * scale)));
+      const frameHeight = Math.max(1, Math.min(maxHeight, Math.round(sourceHeight * scale)));
+      if (preprocessingMode !== 'crop') {
+        return { width: frameWidth, height: frameHeight };
+      }
+
+      const normalizedWidth = Number(roiWidth);
+      const normalizedHeight = Number(roiHeight);
+      if (!Number.isFinite(normalizedWidth) || !Number.isFinite(normalizedHeight)
+        || normalizedWidth <= 0 || normalizedHeight <= 0) {
+        return null;
+      }
+      return {
+        width: Math.max(1, Math.min(frameWidth, Math.round(frameWidth * normalizedWidth))),
+        height: Math.max(1, Math.min(frameHeight, Math.round(frameHeight * normalizedHeight))),
+      };
+    }
+
+    function CameraPreprocessingPanel({ isAdmin }) {
+      const requestedCameraId = new URLSearchParams(window.location.search).get('camera_id');
+      const [cameraState, setCameraState] = useState(null);
+      const [selectedCameraId, setSelectedCameraId] = useState('');
+      const [form, setForm] = useState(null);
+      const [dirty, setDirty] = useState(false);
+      const [contentRect, setContentRect] = useState(null);
+      const [drawMode, setDrawMode] = useState(false);
+      const [loading, setLoading] = useState(true);
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const [notice, setNotice] = useState('');
+      const [intrinsicResolution, setIntrinsicResolution] = useState(null);
+      const initializedCameraId = React.useRef('');
+      const previewRef = React.useRef(null);
+      const baselineRef = React.useRef('');
+      const interactionRef = React.useRef(null);
+
+      useEffect(() => {
+        if (!isAdmin) return undefined;
+        let isMounted = true;
+        let firstLoad = true;
+
+        async function refresh() {
+          try {
+            const response = await window.smartLaneSession.authenticatedFetch(
+              '/api/v1/vision/camera-slots',
+            );
+            const body = await response.json();
+            if (!response.ok) {
+              throw new Error(body.detail || `Could not load camera settings (HTTP ${response.status}).`);
+            }
+            if (!isMounted) return;
+            setCameraState(body);
+            setError('');
+            if (firstLoad && body.cameras.length) {
+              const requested = body.cameras.find(
+                (camera) => String(camera.camera_id) === requestedCameraId,
+              );
+              setSelectedCameraId(String((requested || body.cameras[0]).camera_id));
+            }
+          } catch (loadError) {
+            console.error(loadError);
+            if (isMounted) setError(loadError.message);
+          } finally {
+            if (isMounted && firstLoad) {
+              firstLoad = false;
+              setLoading(false);
+            }
+          }
+        }
+
+        refresh();
+        const timer = window.setInterval(refresh, 10000);
+        return () => {
+          isMounted = false;
+          window.clearInterval(timer);
+        };
+      }, [isAdmin, requestedCameraId]);
+
+      const camera = cameraState?.cameras.find(
+        (item) => String(item.camera_id) === selectedCameraId,
+      );
+      const cameraActive = camera?.status === 'ONLINE';
+
+      useEffect(() => {
+        if (!camera || initializedCameraId.current === selectedCameraId) return;
+        initializedCameraId.current = selectedCameraId;
+        setIntrinsicResolution(null);
+        const nextForm = {
+          detection_width: String(camera.detection_width),
+          detection_height: String(camera.detection_height),
+          preprocessing_mode: camera.preprocessing_mode,
+          roi_x: String(camera.roi_x),
+          roi_y: String(camera.roi_y),
+          roi_width: String(camera.roi_width),
+          roi_height: String(camera.roi_height),
+        };
+        const savedForm = { ...nextForm };
+        const detectionResolution = getDetectionResolution(
+          camera,
+          cameraState?.global_max_resolution,
+          nextForm.preprocessing_mode,
+          nextForm.roi_width,
+          nextForm.roi_height,
+          intrinsicResolution,
+        );
+        if (detectionResolution) {
+          nextForm.detection_width = String(detectionResolution.width);
+          nextForm.detection_height = String(detectionResolution.height);
+        }
+        setForm(nextForm);
+        baselineRef.current = JSON.stringify(savedForm);
+        setDirty(JSON.stringify(nextForm) !== baselineRef.current);
+      }, [camera, cameraState?.global_max_resolution, selectedCameraId]);
+
+      useEffect(() => {
+        if (!camera || !form || dirty) return;
+        setForm((previous) => {
+          if (!previous) return previous;
+          const detectionResolution = getDetectionResolution(
+            camera,
+            cameraState?.global_max_resolution,
+            previous.preprocessing_mode,
+            previous.roi_width,
+            previous.roi_height,
+            intrinsicResolution,
+          );
+          if (!detectionResolution) return previous;
+          const next = {
+            ...previous,
+            detection_width: String(detectionResolution.width),
+            detection_height: String(detectionResolution.height),
+          };
+          if (next.detection_width === previous.detection_width
+            && next.detection_height === previous.detection_height) return previous;
+          setDirty(JSON.stringify(next) !== baselineRef.current);
+          return next;
+        });
+      }, [
+        camera?.camera_id,
+        camera?.preview_resolution?.width,
+        camera?.preview_resolution?.height,
+        camera?.source_resolution?.width,
+        camera?.source_resolution?.height,
+        cameraState?.global_max_resolution?.width,
+        cameraState?.global_max_resolution?.height,
+        form?.preprocessing_mode,
+        form?.roi_width,
+        form?.roi_height,
+        intrinsicResolution?.width,
+        intrinsicResolution?.height,
+        dirty,
+      ]);
+
+      function updateForm(event) {
+        if (!cameraActive) return;
+        const { name, value } = event.target;
+        if (name === 'preprocessing_mode' && value !== 'crop') setDrawMode(false);
+        setForm((previous) => {
+          const next = { ...previous, [name]: value };
+          if (name === 'preprocessing_mode') {
+            const detectionResolution = getDetectionResolution(
+              camera,
+              cameraState?.global_max_resolution,
+              value,
+              next.roi_width,
+              next.roi_height,
+              intrinsicResolution,
+            );
+            if (detectionResolution) {
+              next.detection_width = String(detectionResolution.width);
+              next.detection_height = String(detectionResolution.height);
+            }
+          }
+          if (name === 'detection_width' && cameraState?.global_max_resolution) {
+            const frameResolution = getDetectionResolution(
+              camera,
+              cameraState.global_max_resolution,
+              'fit',
+              1,
+              1,
+              intrinsicResolution,
+            );
+            const frameWidth = frameResolution?.width || cameraState.global_max_resolution.width;
+            const width = Math.min(cameraState.global_max_resolution.width, Math.max(1, Number(value) || 1));
+            next.roi_width = String(Math.min(1, width / frameWidth));
+            next.roi_x = String(Math.min(Number(next.roi_x) || 0, 1 - Number(next.roi_width)));
+          }
+          if (name === 'detection_height' && cameraState?.global_max_resolution) {
+            const frameResolution = getDetectionResolution(
+              camera,
+              cameraState.global_max_resolution,
+              'fit',
+              1,
+              1,
+              intrinsicResolution,
+            );
+            const frameHeight = frameResolution?.height || cameraState.global_max_resolution.height;
+            const height = Math.min(cameraState.global_max_resolution.height, Math.max(1, Number(value) || 1));
+            next.roi_height = String(Math.min(1, height / frameHeight));
+            next.roi_y = String(Math.min(Number(next.roi_y) || 0, 1 - Number(next.roi_height)));
+          }
+          setDirty(JSON.stringify(next) !== baselineRef.current);
+          return next;
+        });
+        setNotice('');
+      }
+
+      useLayoutEffect(() => {
+        if (!previewRef.current) return undefined;
+        const sourceResolution = intrinsicResolution
+          || camera?.preview_resolution
+          || camera?.source_resolution;
+        function updateContentRect() {
+          const rect = previewRef.current.getBoundingClientRect();
+          setContentRect(calculateLetterboxedRect(rect, sourceResolution));
+        }
+        updateContentRect();
+        const observer = new ResizeObserver(updateContentRect);
+        observer.observe(previewRef.current);
+        return () => observer.disconnect();
+      }, [
+        camera?.camera_id,
+        camera?.preview_resolution?.width,
+        camera?.preview_resolution?.height,
+        camera?.source_resolution?.width,
+        camera?.source_resolution?.height,
+        intrinsicResolution?.width,
+        intrinsicResolution?.height,
+      ]);
+
+      function handleStreamLoad(event) {
+        const image = event.currentTarget;
+        if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+          setIntrinsicResolution({
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          });
+        }
+      }
+
+      function getZonePoint(event) {
+        const rect = previewRef.current.getBoundingClientRect();
+        const frame = contentRect || { left: 0, top: 0, width: rect.width, height: rect.height };
+        const x = Math.max(frame.left, Math.min(frame.left + frame.width, event.clientX - rect.left));
+        const y = Math.max(frame.top, Math.min(frame.top + frame.height, event.clientY - rect.top));
+        return {
+          x: (x - frame.left) / frame.width,
+          y: (y - frame.top) / frame.height,
+        };
+      }
+
+      function syncZone(next) {
+        if (!cameraState?.global_max_resolution) return;
+        const frameResolution = getDetectionResolution(
+          camera,
+          cameraState.global_max_resolution,
+          'fit',
+          1,
+          1,
+          intrinsicResolution,
+        );
+        const frameWidth = frameResolution?.width || cameraState.global_max_resolution.width;
+        const frameHeight = frameResolution?.height || cameraState.global_max_resolution.height;
+        const width = Math.max(1 / frameWidth, Math.min(1, next.width));
+        const height = Math.max(1 / frameHeight, Math.min(1, next.height));
+        const x = Math.max(0, Math.min(1 - width, next.x));
+        const y = Math.max(0, Math.min(1 - height, next.y));
+        const detectionResolution = getDetectionResolution(
+          camera,
+          cameraState.global_max_resolution,
+          'crop',
+          width,
+          height,
+          intrinsicResolution,
+        );
+        setForm((previous) => {
+          const nextForm = {
+            ...previous,
+            roi_x: String(x),
+            roi_y: String(y),
+            roi_width: String(width),
+            roi_height: String(height),
+            detection_width: detectionResolution
+              ? String(detectionResolution.width)
+              : previous.detection_width,
+            detection_height: detectionResolution
+              ? String(detectionResolution.height)
+              : previous.detection_height,
+          };
+          setDirty(JSON.stringify(nextForm) !== baselineRef.current);
+          return nextForm;
+        });
+      }
+
+      function startDraw(event) {
+        if (!cameraActive || !drawMode || form.preprocessing_mode !== 'crop' || !cameraState?.global_max_resolution) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const start = getZonePoint(event);
+        interactionRef.current = { type: 'draw', start };
+        syncZone({ x: start.x, y: start.y, width: 0, height: 0 });
+      }
+
+      function startMove(event) {
+        if (!cameraActive) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        interactionRef.current = {
+          type: 'move',
+          start: getZonePoint(event),
+          base: {
+            x: Number(form.roi_x),
+            y: Number(form.roi_y),
+            width: Number(form.roi_width),
+            height: Number(form.roi_height),
+          },
+        };
+      }
+
+      function startResize(event, handle) {
+        if (!cameraActive) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        interactionRef.current = {
+          type: 'resize',
+          handle,
+          base: {
+            x: Number(form.roi_x),
+            y: Number(form.roi_y),
+            width: Number(form.roi_width),
+            height: Number(form.roi_height),
+          },
+        };
+      }
+
+      function handlePreviewPointerMove(event) {
+        if (!cameraActive) return;
+        const interaction = interactionRef.current;
+        if (!interaction) return;
+        const point = getZonePoint(event);
+        if (interaction.type === 'draw') {
+          const x = Math.min(interaction.start.x, point.x);
+          const y = Math.min(interaction.start.y, point.y);
+          syncZone({
+            x,
+            y,
+            width: Math.abs(point.x - interaction.start.x),
+            height: Math.abs(point.y - interaction.start.y),
+          });
+        } else if (interaction.type === 'move') {
+          const dx = point.x - interaction.start.x;
+          const dy = point.y - interaction.start.y;
+          syncZone({
+            x: interaction.base.x + dx,
+            y: interaction.base.y + dy,
+            width: interaction.base.width,
+            height: interaction.base.height,
+          });
+        } else if (interaction.type === 'resize') {
+          const base = interaction.base;
+          let x = base.x;
+          let y = base.y;
+          let right = base.x + base.width;
+          let bottom = base.y + base.height;
+          if (interaction.handle.includes('l')) x = point.x;
+          if (interaction.handle.includes('r')) right = point.x;
+          if (interaction.handle.includes('t')) y = point.y;
+          if (interaction.handle.includes('b')) bottom = point.y;
+          x = Math.max(0, Math.min(x, right - 1 / cameraState.global_max_resolution.width));
+          y = Math.max(0, Math.min(y, bottom - 1 / cameraState.global_max_resolution.height));
+          right = Math.min(1, Math.max(right, x + 1 / cameraState.global_max_resolution.width));
+          bottom = Math.min(1, Math.max(bottom, y + 1 / cameraState.global_max_resolution.height));
+          syncZone({ x, y, width: right - x, height: bottom - y });
+        }
+      }
+
+      function endPreviewInteraction(event) {
+        if (interactionRef.current) {
+          if (typeof event.currentTarget.hasPointerCapture === 'function'
+            && event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }
+        interactionRef.current = null;
+        setDrawMode(false);
+      }
+
+      function clearZone() {
+        if (!cameraActive) return;
+        setForm((previous) => {
+          const next = {
+            ...previous,
+            roi_x: '0',
+            roi_y: '0',
+            roi_width: '0',
+            roi_height: '0',
+          };
+          setDirty(JSON.stringify(next) !== baselineRef.current);
+          return next;
+        });
+        setNotice('');
+        setDrawMode(false);
+      }
+
+      async function saveSettings(event) {
+        event.preventDefault();
+        if (!cameraActive) {
+          setError('Camera must be online before resolution settings can be changed.');
+          return;
+        }
+        const width = Number(form.detection_width);
+        const height = Number(form.detection_height);
+        if (!Number.isInteger(width) || !Number.isInteger(height)
+          || width < 1 || height < 1
+          || width > cameraState.global_max_resolution.width
+          || height > cameraState.global_max_resolution.height) {
+          setError(`Detection resolution must stay within the global cap: ${cameraState.global_max_resolution.width} × ${cameraState.global_max_resolution.height}.`);
+          return;
+        }
+        if (form.preprocessing_mode === 'crop'
+          && (Number(form.roi_width) <= 0 || Number(form.roi_height) <= 0
+            || !Number.isFinite(Number(form.roi_width))
+            || !Number.isFinite(Number(form.roi_height)))) {
+          setError('Draw a detection bounding box before saving crop mode.');
+          return;
+        }
+        if (!dirty) {
+          setNotice('No camera setting changes to save.');
+          return;
+        }
+        if (!window.confirm('Save the modified camera settings?')) return;
+        setSaving(true);
+        setError('');
+        setNotice('');
+        try {
+          const response = await window.smartLaneSession.authenticatedFetch(
+            `/api/v1/vision/cameras/${selectedCameraId}/settings`,
+            {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                detection_width: Number(form.detection_width),
+                detection_height: Number(form.detection_height),
+                preprocessing_mode: form.preprocessing_mode,
+                roi_x: form.preprocessing_mode === 'crop' ? Number(form.roi_x) : 0,
+                roi_y: form.preprocessing_mode === 'crop' ? Number(form.roi_y) : 0,
+                roi_width: form.preprocessing_mode === 'crop' ? Number(form.roi_width) : 1,
+                roi_height: form.preprocessing_mode === 'crop' ? Number(form.roi_height) : 1,
+              }),
+            },
+          );
+          const body = await response.json();
+          if (!response.ok) {
+            throw new Error(body.detail || `Could not save camera settings (HTTP ${response.status}).`);
+          }
+          window.location.reload();
+        } catch (saveError) {
+          console.error(saveError);
+          setError(saveError.message);
+        } finally {
+          setSaving(false);
+        }
+      }
+
+      return (
+        <section className="panel camera-settings-panel" id="camera-preprocessing">
+          <div className="panel__header panel__header--center">
+            <div>
+              <h2 className="panel__title">Camera settings</h2>
+                <p className="panel__subtitle">Preview, detection resolution, target mode, and crop region</p>
+            </div>
+          </div>
+
+          {!isAdmin && (
+            <p className="camera__message">Camera settings are available to administrators.</p>
+          )}
+          {isAdmin && loading && <p className="camera__message">Loading camera settings…</p>}
+          {isAdmin && error && <p className="camera__message camera__message--error" role="alert">{error}</p>}
+          {isAdmin && !loading && cameraState && cameraState.cameras.length === 0 && (
+            <p className="camera__message">No cameras are registered.</p>
+          )}
+          {isAdmin && camera && form && (
+            <>
+              <div className="field camera-settings__camera">
+                <label className="field__label" htmlFor="preprocessingCamera">Camera</label>
+                <select
+                  className="field__input field__select"
+                  id="preprocessingCamera"
+                  value={selectedCameraId}
+                  onChange={(event) => {
+                    initializedCameraId.current = '';
+                    setSelectedCameraId(event.target.value);
+                  }}
+                >
+                  {cameraState.cameras.map((item) => (
+                    <option key={item.camera_id} value={item.camera_id}>
+                      {item.camera_name} · {item.region}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="camera-diagnostics" aria-label="Camera resolution diagnostics">
+                <p><strong>Global cap</strong><span>{formatResolution(cameraState.global_max_resolution)}</span></p>
+                <p><strong>Source resolution</strong><span>{formatResolution(camera.source_resolution)}</span></p>
+                <p><strong>Detection resolution</strong><span>{form.detection_width} × {form.detection_height}</span></p>
+                <p><strong>Detection target mode</strong><span>{form.preprocessing_mode}</span></p>
+              </div>
+
+              {!cameraActive && (
+                <p className="camera__message camera__message--error" role="status">
+                  Camera is {camera.status.toLowerCase()}. Bring the camera online before changing resolution settings.
+                </p>
+              )}
+
+              <div
+                ref={previewRef}
+                className={`camera__view camera__view--wide${cameraActive ? ' camera__view--interactive' : ''}${drawMode ? ' camera__view--draw-mode' : ''}`}
+                onPointerDown={cameraActive ? startDraw : undefined}
+                onPointerMove={cameraActive ? handlePreviewPointerMove : undefined}
+                onPointerUp={cameraActive ? endPreviewInteraction : undefined}
+                onPointerCancel={cameraActive ? endPreviewInteraction : undefined}
+              >
+                {camera.status === 'ONLINE'
+                  ? (
+                    <img
+                      className="camera__stream"
+                      src={`${VISION_WORKER_URL}/camera/${camera.camera_id}/stream`}
+                      alt={`Capped live preview for ${camera.camera_name}`}
+                      onLoad={handleStreamLoad}
+                    />
+                  )
+                  : (
+                    <div className="camera__empty">
+                      {camera.status === 'FAULT' ? 'Camera feed unavailable' : 'Camera stream is inactive'}
+                    </div>
+                  )}
+                {camera.status === 'ONLINE' && form.preprocessing_mode === 'fit' && contentRect && (
+                  <span
+                    className="zone-box zone-box--detection"
+                    style={{
+                      left: contentRect.left,
+                      top: contentRect.top,
+                      width: contentRect.width,
+                      height: contentRect.height,
+                    }}
+                  >
+                    <span className="zone-box__label">
+                      Detection input · {form.detection_width} × {form.detection_height} · {form.preprocessing_mode}
+                    </span>
+                  </span>
+                )}
+                {camera.status === 'ONLINE' && form.preprocessing_mode === 'crop'
+                  && Number(form.roi_width) > 0 && Number(form.roi_height) > 0 && contentRect && (
+                  <span
+                    className="zone-box zone-box--editable"
+                    style={{
+                      left: contentRect.left + Number(form.roi_x) * contentRect.width,
+                      top: contentRect.top + Number(form.roi_y) * contentRect.height,
+                      width: Number(form.roi_width) * contentRect.width,
+                      height: Number(form.roi_height) * contentRect.height,
+                    }}
+                    onPointerDown={startMove}
+                  >
+                    <span className="zone-box__label">Detection zone</span>
+                    {['tl', 'tr', 'bl', 'br'].map((handle) => (
+                      <span
+                        key={handle}
+                        className={`zone-box__handle zone-box__handle--${handle}`}
+                        onPointerDown={(event) => startResize(event, handle)}
+                      />
+                    ))}
+                  </span>
+                )}
+              </div>
+
+              {form.preprocessing_mode === 'crop' && (
+                <div className="zone-actions">
+                  <button type="button" className="action-button action-button--teal" disabled={!cameraActive} aria-pressed={drawMode} onClick={(event) => {
+                    event.preventDefault();
+                    setDrawMode(true);
+                    setNotice('Drag across the preview to draw the detection zone.');
+                  }}>
+                    <DrawZoneIcon />
+                    Draw zone
+                  </button>
+                  <button type="button" className="action-button action-button--light" disabled={!cameraActive} onClick={clearZone}>
+                    <EraserIcon />
+                    Clear zone
+                  </button>
+                  <p className="zone-actions__note">
+                    Detection region: {Number(form.roi_width) > 0
+                      ? `${Math.round(Number(form.roi_width) * 100)}% × ${Math.round(Number(form.roi_height) * 100)}%`
+                      : 'None'}
+                  </p>
+                </div>
+              )}
+
+              <form className="stack-form" onSubmit={saveSettings}>
+                <div className="field-pair">
+                  <div className="field">
+                    <label className="field__label" htmlFor="detectionWidth">Detection width</label>
+                    <input className="field__input" id="detectionWidth" name="detection_width" type="number" min="1" max={cameraState.global_max_resolution.width} value={form.detection_width} onChange={updateForm} disabled={!cameraActive} readOnly={form.preprocessing_mode === 'fit'} required />
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor="detectionHeight">Detection height</label>
+                    <input className="field__input" id="detectionHeight" name="detection_height" type="number" min="1" max={cameraState.global_max_resolution.height} value={form.detection_height} onChange={updateForm} disabled={!cameraActive} readOnly={form.preprocessing_mode === 'fit'} required />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="field__label" htmlFor="preprocessingMode">Detection target mode</label>
+                  <select className="field__input field__select" id="preprocessingMode" name="preprocessing_mode" value={form.preprocessing_mode} onChange={updateForm} disabled={!cameraActive}>
+                    <option value="fit">Fit full frame with letterboxing</option>
+                    <option value="crop">Crop configured ROI, then letterbox</option>
+                  </select>
+                </div>
+
+                <div className="camera-settings__footer">
+                  <p className="camera__message">The global cap is deployment configuration and cannot be changed here. The worker reports source resolution after capturing a frame.</p>
+                  <button type="submit" className="action-button action-button--green" disabled={saving || !cameraActive}>
+                    {saving ? 'Saving…' : 'Save camera settings'}
+                  </button>
+                </div>
+              </form>
+              {notice && <p className="camera__message" role="status">{notice}</p>}
+            </>
+          )}
+        </section>
+      );
+    }
+
+    function App() {
+      const [values, setValues] = useState(SETTINGS);
+      const [pairing, setPairing] = useState(PAIRING);
+      const [currentUser, setCurrentUser] = useState(null);
+      const [saving, setSaving] = useState(false);
+      const [message, setMessage] = useState(null);
+
+      useEffect(() => {
+        window.smartLaneSession.getCurrentUser()
+          .then(setCurrentUser)
+          .catch((error) => console.error(error));
+      }, []);
+
+      useEffect(() => {
+        window.smartLaneSession.authenticatedFetch('/api/v1/settings')
+          .then(async (response) => {
+            const result = await response.json();
+            if (!response.ok) {
+              throw new Error(result.detail || `Could not load settings (HTTP ${response.status}).`);
+            }
+            setValues((prev) => ({
+              ...prev,
+              redClearance: String(result.red_clearance_s),
+              minGreen: String(result.min_green_s),
+              maxGreen: String(result.max_green_s),
+              emergencyHold: String(result.emergency_hold_s),
+            }));
+            setPairing(result.pairing.map((rule) => ({
+              id: rule.rule_id,
+              pair: rule.pair,
+              allowed: rule.allowed,
+            })));
+          })
+          .catch((error) => setMessage({ type: 'error', text: error.message }));
+      }, []);
+
+      const handleSave = async () => {
+        setMessage(null);
+        setSaving(true);
+        try {
+          const response = await window.smartLaneSession.authenticatedFetch('/api/v1/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              red_clearance_s: Number(values.redClearance),
+              min_green_s: Number(values.minGreen),
+              max_green_s: Number(values.maxGreen),
+              emergency_hold_s: Number(values.emergencyHold),
+              pairing: pairing.map((rule) => ({ rule_id: rule.id, allowed: rule.allowed })),
+            }),
+          });
+          const result = await response.json();
+          if (!response.ok) {
+            const detail = Array.isArray(result.detail)
+              ? 'Timing values must be whole numbers of seconds (0 or more).'
+              : result.detail;
+            throw new Error(detail || `Could not save settings (HTTP ${response.status}).`);
+          }
+          setMessage({ type: 'success', text: 'Settings saved.' });
+        } catch (error) {
+          setMessage({ type: 'error', text: error.message });
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const handleChange = (event) => {
+        const { name, type, value, checked } = event.target;
+        setValues((prev) => ({
+          ...prev,
+          [name]: type === 'checkbox' ? checked : value,
+        }));
+      };
+
+      const handleToggle = (id) => {
+        setPairing((prev) =>
+          prev.map((rule) => (rule.id === id ? { ...rule, allowed: !rule.allowed } : rule))
+        );
+      };
+
+      const handleReset = () => {
+        // Defaults from schema.sql. Click Save changes to apply them.
+        setValues((prev) => ({
+          ...prev,
+          redClearance: '5',
+          minGreen: '10',
+          maxGreen: '30',
+          emergencyHold: '30',
+        }));
+        setPairing((prev) => prev.map((rule) => ({ ...rule, allowed: rule.pair === '2W + 2W' })));
+      };
+
+      const handleSelectCamera = (camera) => {
+        setValues((prev) => ({ ...prev, camera }));
+      };
+
+      return (
+        <div className="page page--dashboard">
+          <Sidebar />
+          <main className="main">
+            <Topbar />
+            <div className="content">
+              <SettingsToolbar onReset={handleReset} onSave={handleSave} saving={saving} message={message} />
+              <div className="split split--left">
+                <CameraPreprocessingPanel
+                  isAdmin={currentUser && currentUser.role === 'ADMINISTRATOR'}
+                />
+                <TimingPanel values={values} onChange={handleChange} />
+              </div>
+              <div className="split split--right">
+                <PairingPanel pairing={pairing} onToggle={handleToggle} />
+                <AlertsPanel values={values} onChange={handleChange} />
+              </div>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
