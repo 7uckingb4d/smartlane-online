@@ -242,6 +242,7 @@ yarn-error.log*
 
 # YOLOv8 weights and training data
 *.onnx
+!backend/models_weights/*.onnx
 runs/
 ml/dataset/*
 !ml/dataset/.gitkeep
