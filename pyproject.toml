@@ -1,0 +1,29 @@
+[project]
+name = "smartlane-system"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.162.2",
+    "sqlalchemy",
+    "alembic",
+    "psycopg2-binary",
+    "pydantic-settings",
+    "python-multipart",
+    "itsdangerous",
+    "passlib[bcrypt]",
+    "httpx",
+    "opencv-python",
+    "ultralytics",
+    "lap>=0.5.12",
+    "reportlab",
+    "pytest",
+    "loguru>=0.8.0",
+    "python-dotenv>=1.2.4",
+    "argon2-cffi>=25.1.0",
+    "cv2-enumerate-cameras>=1.4.0",
+    "debugpy>=1.8.22",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
+]
+[tool.fastapi]
+entrypoint="backend.app.main:app"
